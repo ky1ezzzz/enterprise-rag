@@ -1,0 +1,16 @@
+.venv/
+.idea/
+__pycache__/
+*.pyc
+.env
+data/raw/*
+!data/raw/.gitkeep
+data/parsed/*
+!data/parsed/.gitkeep
+data/storage/*
+!data/storage/.gitkeep
+data/qdrant_storage/
+data/eval/*
+!data/eval/.gitkeep
+.pytest_cache/
+*.egg-info/

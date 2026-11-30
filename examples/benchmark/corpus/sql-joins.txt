@@ -1,0 +1,13 @@
+# SQL 外连接与订单核对
+
+## 用户与订单表
+
+从用户表 LEFT JOIN 订单表，即使某用户没有订单也会保留用户行，订单列为 NULL。RIGHT JOIN 则保留右表的行，对应缺失的左表字段填 NULL。INNER JOIN 只返回两侧匹配的记录。
+
+## 过滤条件的位置
+
+如果要保留没有已付款订单的用户，应把 orders.status = 'paid' 放到 LEFT JOIN 的 ON 条件里。若放到 WHERE 中，无匹配行的 status 为 NULL，该行就会被过滤掉。
+
+## 统计订单数
+
+从左连接结果按用户聚合时，用 COUNT(orders.order_id) 得到匹配订单数。没有订单时为 0，因为 COUNT(列) 忽略 NULL。COUNT(*) 会把外连接产生的占位行计为 1。
