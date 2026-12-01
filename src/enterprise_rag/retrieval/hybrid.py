@@ -1,4 +1,4 @@
-"""Hybrid retriever combining Dense ANN (Qdrant), Chinese BM25, RRF fusion, and Parent hydration."""
+"""Hybrid retriever combining OpenSearch vector and BM25 retrieval, RRF fusion, and Parent hydration."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ from loguru import logger
 
 from enterprise_rag.config import Settings, get_settings
 from enterprise_rag.ingestion.embedder import EmbeddingClient
-from enterprise_rag.ingestion.vector_store import ParentStore, QdrantVectorStore
-from enterprise_rag.retrieval.bm25 import ChineseBM25Index
+from enterprise_rag.ingestion.opensearch import OpenSearchIndex
+from enterprise_rag.ingestion.parent_store import ParentStore
 from enterprise_rag.schemas import RetrievedChunk
 
 RetrievalMode = Literal["dense", "bm25", "hybrid"]
@@ -77,14 +77,12 @@ class HybridRetriever:
         settings: Settings | None = None,
         *,
         embedder: EmbeddingClient | None = None,
-        vector_store: QdrantVectorStore | None = None,
-        bm25_index: ChineseBM25Index | None = None,
+        index: OpenSearchIndex | None = None,
         parent_store: ParentStore | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self._embedder = embedder
-        self.vector_store = vector_store or QdrantVectorStore(settings=self.settings)
-        self.bm25_index = bm25_index or ChineseBM25Index(settings=self.settings)
+        self.index = index or OpenSearchIndex(settings=self.settings)
         self.parent_store = parent_store or ParentStore(settings=self.settings)
 
     @property
@@ -151,38 +149,64 @@ class HybridRetriever:
         if not query.strip():
             return []
 
+        for _ in range(3):
+            epoch = self.parent_store.revision_epoch()
+            candidates = self._search(
+                query, mode=mode, top_k=top_k, doc_id=doc_id, filename=filename, has_table=has_table,
+            )
+            if hydrate:
+                candidates = self.hydrate_parents(candidates, deduplicate_parents=deduplicate_parents)
+            if epoch == self.parent_store.revision_epoch():
+                return candidates[:top_k] if mode == "hybrid" and top_k is not None else candidates
+        raise RuntimeError("Document revisions changed during retrieval. Retry the query.")
+
+    def _search(
+        self,
+        query: str,
+        *,
+        mode: RetrievalMode,
+        top_k: int | None,
+        doc_id: str | None,
+        filename: str | None,
+        has_table: bool | None,
+    ) -> list[RetrievedChunk]:
+        excluded = self.parent_store.inactive_revisions()
         if mode == "dense":
             query_vec = self.embedder.embed_query(query)
-            candidates = self.vector_store.search(
+            candidates = self.index.search(
                 query_vec,
                 top_k=top_k or self.settings.dense_top_k,
                 doc_id=doc_id,
                 filename=filename,
                 has_table=has_table,
+                excluded=excluded,
             )
         elif mode == "bm25":
-            candidates = self.bm25_index.search(
+            candidates = self.index.search(
                 query,
                 top_k=top_k or self.settings.bm25_top_k,
                 doc_id=doc_id,
                 filename=filename,
                 has_table=has_table,
+                excluded=excluded,
             )
         elif mode == "hybrid":
             query_vec = self.embedder.embed_query(query)
-            dense_hits = self.vector_store.search(
+            dense_hits = self.index.search(
                 query_vec,
                 top_k=self.settings.dense_top_k,
                 doc_id=doc_id,
                 filename=filename,
                 has_table=has_table,
+                excluded=excluded,
             )
-            bm25_hits = self.bm25_index.search(
+            bm25_hits = self.index.search(
                 query,
                 top_k=self.settings.bm25_top_k,
                 doc_id=doc_id,
                 filename=filename,
                 has_table=has_table,
+                excluded=excluded,
             )
             candidates = reciprocal_rank_fusion(
                 [dense_hits, bm25_hits],
@@ -198,6 +222,4 @@ class HybridRetriever:
         else:
             raise ValueError(f"Unsupported retrieval mode: {mode}")
 
-        if hydrate:
-            candidates = self.hydrate_parents(candidates, deduplicate_parents=deduplicate_parents)
-        return candidates[:top_k] if mode == "hybrid" and top_k is not None else candidates
+        return candidates

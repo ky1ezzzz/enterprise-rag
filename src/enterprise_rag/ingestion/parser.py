@@ -287,7 +287,9 @@ class EnterpriseDocumentParser:
 
         if not force and json_out.exists():
             logger.info("Loading cached parsed document: {}", json_out.name)
-            return ParsedDocument.model_validate_json(json_out.read_text(encoding="utf-8"))
+            return ParsedDocument.model_validate_json(json_out.read_text(encoding="utf-8")).model_copy(
+                update={"source_path": str(path), "filename": path.name}
+            )
 
         logger.info("Parsing document [{}]: {}", suffix, path.name)
         if suffix in SUPPORTED_TEXT_EXTENSIONS:

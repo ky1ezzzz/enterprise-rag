@@ -42,12 +42,11 @@ class Settings(BaseSettings):
     rerank_model: str = "BAAI/bge-reranker-v2-m3"
     rerank_top_n: int = Field(default=5, gt=0)
 
-    # Qdrant
-    qdrant_host: str = "localhost"
-    qdrant_port: int = 6333
-    qdrant_grpc_port: int = 6334
-    qdrant_collection: str = "enterprise_kb"
-    qdrant_prefer_grpc: bool = False
+    # OpenSearch
+    opensearch_url: str = "http://127.0.0.1:9200"
+    opensearch_index: str = Field(default="enterprise-kb", pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    opensearch_username: str = ""
+    opensearch_password: str = ""
 
     # Chunking & Hybrid Retrieval
     parent_chunk_size: int = Field(default=1200, gt=0)

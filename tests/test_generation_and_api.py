@@ -12,11 +12,10 @@ from enterprise_rag.generation.generator import (
     build_citations,
     format_context_blocks,
 )
-from enterprise_rag.ingestion.vector_store import ParentStore
-from enterprise_rag.retrieval.bm25 import ChineseBM25Index
+from enterprise_rag.ingestion.parent_store import ParentStore
 from enterprise_rag.retrieval.hybrid import HybridRetriever
 from enterprise_rag.retrieval.reranker import CrossEncoderReranker
-from enterprise_rag.schemas import ChildChunk, ParentChunk, RetrievedChunk
+from enterprise_rag.schemas import ParentChunk, RetrievedChunk
 
 
 def _test_settings(tmp_path) -> Settings:
@@ -106,29 +105,22 @@ def test_rag_service_hybrid_rerank_and_fastapi_endpoints(tmp_path):
         ]
     )
 
-    bm25 = ChineseBM25Index(settings=settings)
-    bm25.build(
-        [
-            ChildChunk(
-                chunk_id="c1", parent_id="p1", doc_id="d1", filename="ml.pdf",
-                heading_path=["第三章", "XGBoost"],
-                content="XGBoost 二阶泰勒展开", token_count=12,
-            ),
-            ChildChunk(
-                chunk_id="c2", parent_id="p2", doc_id="d1", filename="ml.pdf",
-                heading_path=["第二章", "随机森林"],
-                content="随机森林 Bagging", token_count=10,
-            ),
-        ],
-        persist=False,
-    )
-
     class _FakeEmbedder:
         def embed_query(self, q: str) -> list[float]:
             return [1.0, 0.0]
 
-    class _FakeVectorStore:
-        def search(self, vec, **kwargs):
+    class _FakeIndex:
+        name = 'test-index'
+
+        def search(self, query, **kwargs):
+            if isinstance(query, str):
+                return [
+                    RetrievedChunk(
+                        chunk_id="c1", parent_id="p1", doc_id="d1", filename="ml.pdf",
+                        heading_path=["第三章", "XGBoost"], child_content="XGBoost 二阶泰勒展开",
+                        score=2.0, source="bm25",
+                    ),
+                ]
             return [
                 RetrievedChunk(
                     chunk_id="c3", parent_id="p1", doc_id="d1", filename="ml.pdf",
@@ -146,14 +138,13 @@ def test_rag_service_hybrid_rerank_and_fastapi_endpoints(tmp_path):
                 ),
             ][:kwargs["top_k"]]
 
-        def count(self) -> int:
+        def count(self, *, excluded) -> int:
             return 2
 
     retriever = HybridRetriever(
         settings=settings,
         embedder=_FakeEmbedder(),
-        vector_store=_FakeVectorStore(),
-        bm25_index=bm25,
+        index=_FakeIndex(),
         parent_store=parent_store,
     )
 
@@ -212,7 +203,7 @@ def test_rag_service_hybrid_rerank_and_fastapi_endpoints(tmp_path):
     health_resp = client.get("/health")
     assert health_resp.status_code == 200
     assert health_resp.json()["status"] == "ok"
-    assert health_resp.json()["qdrant_vectors"] == 2
+    assert health_resp.json()["indexed_children"] == 2
 
     query_resp = client.post("/query", json={"query": "XGBoost 原理", "strategy": "hybrid_rerank", "top_k": 2})
     assert query_resp.status_code == 200

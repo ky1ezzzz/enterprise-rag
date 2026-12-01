@@ -4,11 +4,12 @@ import json
 from collections.abc import AsyncIterator
 from functools import lru_cache
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from enterprise_rag.config import Settings, get_settings
+from enterprise_rag.config import get_settings
 from enterprise_rag.generation.generator import RAGService, RetrievalStrategy, build_citations
 from enterprise_rag.ingestion.pipeline import IngestionPipeline
 from enterprise_rag.schemas import AnswerResponse
@@ -31,8 +32,7 @@ class IngestRequest(BaseModel):
 class IngestResponse(BaseModel):
     parents_indexed: int
     children_indexed: int
-    qdrant_vectors: int
-    bm25_chunks: int
+    indexed_children: int
 
 
 @lru_cache
@@ -44,49 +44,36 @@ def create_app(rag_service: RAGService | None = None) -> FastAPI:
     app = FastAPI(
         title="Enterprise Knowledge Base RAG API",
         version="0.1.0",
-        description="Docling + Parent-Child + Qdrant + Chinese BM25 + RRF + Rerank + Citations",
+        description="Docling + Parent-Child + OpenSearch (BM25 + Vector) + RRF + Rerank + Citations",
     )
 
     def _service_dep() -> RAGService:
         return rag_service or get_rag_service()
 
     @app.get("/health")
-    def health(
-        service: RAGService = Depends(_service_dep),
-        settings: Settings = Depends(get_settings),
-    ) -> dict[str, object]:
-        service.retriever.bm25_index._ensure_loaded()
+    def health(service: RAGService = Depends(_service_dep)) -> dict[str, object]:
+        retriever = service.retriever
+        index = retriever.index
         try:
-            qdrant_count = service.retriever.vector_store.count()
-            qdrant_ok = True
-        except Exception as exc:
-            return {
-                "status": "degraded",
-                "qdrant_ok": False,
-                "error": str(exc),
-                "collection": settings.qdrant_collection,
-            }
+            children = index.count(excluded=retriever.parent_store.inactive_revisions())
+        except (httpx.HTTPError, RuntimeError):
+            return {"status": "degraded", "opensearch_ok": False, "index": index.name}
 
         return {
             "status": "ok",
-            "qdrant_ok": qdrant_ok,
-            "collection": settings.qdrant_collection,
-            "qdrant_vectors": qdrant_count,
-            "parent_chunks": service.retriever.parent_store.count(),
-            "bm25_chunks": service.retriever.bm25_index.size,
+            "opensearch_ok": True,
+            "index": index.name,
+            "indexed_children": children,
+            "parent_chunks": retriever.parent_store.count(),
         }
 
     @app.post("/ingest", response_model=IngestResponse)
-    def ingest(
-        req: IngestRequest,
-        service: RAGService = Depends(_service_dep),
-        settings: Settings = Depends(get_settings),
-    ) -> IngestResponse:
+    def ingest(req: IngestRequest, service: RAGService = Depends(_service_dep)) -> IngestResponse:
+        retriever = service.retriever
         pipeline = IngestionPipeline(
-            settings=settings,
-            parent_store=service.retriever.parent_store,
-            vector_store=service.retriever.vector_store,
-            bm25_index=service.retriever.bm25_index,
+            settings=service.settings,
+            parent_store=retriever.parent_store,
+            index=retriever.index,
         )
         parents, children = pipeline.ingest_directory(
             force_parse=req.force_parse,
@@ -95,8 +82,7 @@ def create_app(rag_service: RAGService | None = None) -> FastAPI:
         return IngestResponse(
             parents_indexed=len(parents),
             children_indexed=len(children),
-            qdrant_vectors=service.retriever.vector_store.count(),
-            bm25_chunks=service.retriever.bm25_index.size,
+            indexed_children=pipeline.index.count(excluded=pipeline.parent_store.inactive_revisions()),
         )
 
     @app.post("/query", response_model=AnswerResponse)

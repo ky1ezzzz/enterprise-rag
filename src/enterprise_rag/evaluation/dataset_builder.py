@@ -11,7 +11,7 @@ from openai import OpenAI
 from pydantic import BaseModel, Field
 
 from enterprise_rag.config import Settings, get_settings
-from enterprise_rag.ingestion.vector_store import ParentStore
+from enterprise_rag.ingestion.parent_store import ParentStore
 from enterprise_rag.schemas import ParentChunk
 
 QuestionCategory = Literal["concept_comparison", "detail_lookup", "mechanism"]
@@ -73,13 +73,10 @@ class EvalDatasetBuilder:
         )
 
     def _load_all_parents(self) -> list[ParentChunk]:
-        parents_json = self.settings.storage_dir / "parents.json"
-        if parents_json.exists():
-            raw = json.loads(parents_json.read_text(encoding="utf-8"))
-            return [ParentChunk(**item) for item in raw]
-        raise FileNotFoundError(
-            f"No parents found at {parents_json}. Run ingestion pipeline first."
-        )
+        parents = self.parent_store.all_parents()
+        if not parents:
+            raise ValueError("No indexed parents. Run ingestion pipeline first.")
+        return parents
 
     def _synthesize_one(self, parent: ParentChunk, idx: int) -> EvalSample | None:
         heading = " > ".join(parent.heading_path) if parent.heading_path else "正文"
