@@ -1,7 +1,7 @@
 [project]
 name = "enterprise-rag"
 version = "0.1.0"
-description = "Production-grade Enterprise Knowledge Base RAG with Docling, Parent-Child Chunking, Qdrant, Chinese BM25, RRF, Reranker, and RAGAS Evaluation"
+description = "Production-grade Enterprise Knowledge Base RAG with Docling, Parent-Child Chunking, OpenSearch Hybrid Search, RRF, Reranker, and RAGAS Evaluation"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "pydantic>=2.8.0",
@@ -12,9 +12,7 @@ dependencies = [
     "tenacity>=8.5.0",
     "loguru>=0.7.2",
     "docling>=2.15.0",
-    "qdrant-client>=1.12.0",
     "jieba>=0.42.1",
-    "rank-bm25>=0.2.2",
     "openai>=1.55.0",
     "tiktoken>=0.8.0",
     "ragas>=0.2.6",

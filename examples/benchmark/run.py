@@ -1,10 +1,10 @@
 """Build and evaluate an isolated, author-written benchmark corpus."""
 
 import argparse
+from hashlib import sha256
 from pathlib import Path
 
 from pydantic import TypeAdapter
-from qdrant_client import QdrantClient
 
 from enterprise_rag.config import get_settings
 from enterprise_rag.evaluation.dataset_builder import EvalSample
@@ -13,7 +13,6 @@ from enterprise_rag.generation import RAGService
 from enterprise_rag.ingestion.chunker import ParentChildChunker
 from enterprise_rag.ingestion.parser import EnterpriseDocumentParser
 from enterprise_rag.ingestion.pipeline import IngestionPipeline
-from enterprise_rag.ingestion.vector_store import QdrantVectorStore
 from enterprise_rag.retrieval.hybrid import HybridRetriever
 
 
@@ -46,20 +45,26 @@ def main() -> None:
     parser.add_argument("--validate-only", action="store_true")
     args = parser.parse_args()
     output = args.output_dir.resolve()
+    benchmark_id = sha256(str(output).encode("utf-8")).hexdigest()[:12]
     settings = get_settings().model_copy(
         update={
             "raw_dir": CORPUS,
             "parsed_dir": output / "parsed",
             "storage_dir": output / "storage",
             "eval_dir": output,
-            "qdrant_collection": "demo_benchmark",
+            "opensearch_index": f"demo-benchmark-{benchmark_id}",
         }
     )
     settings.ensure_directories()
     document_parser = EnterpriseDocumentParser(settings=settings)
     chunker = ParentChildChunker(settings=settings)
     docs = [document_parser.parse_file(CORPUS / filename) for filename in QUESTIONS]
-    parents, _ = chunker.chunk_documents(docs, persist=False)
+    if args.validate_only:
+        parents, _ = chunker.chunk_documents(docs, persist=False)
+    else:
+        pipeline = IngestionPipeline(settings=settings, parser=document_parser, chunker=chunker)
+        pipeline.ingest_directory(CORPUS)
+        parents = pipeline.parent_store.all_parents()
     samples = []
     for filename, questions in QUESTIONS.items():
         for question, answer, category, evidence in questions:
@@ -84,17 +89,10 @@ def main() -> None:
     if args.validate_only:
         return
 
-    vectors = QdrantVectorStore(settings=settings, client=QdrantClient(":memory:"))
-    pipeline = IngestionPipeline(
-        settings=settings, parser=document_parser, chunker=chunker, vector_store=vectors
-    )
-    pipeline.ingest_directory(CORPUS, replace_existing=False)
     retriever = HybridRetriever(
         settings=settings,
-        vector_store=vectors,
-        bm25_index=pipeline.bm25_index,
+        index=pipeline.index,
         parent_store=pipeline.parent_store,
-        embedder=pipeline.embedder,
     )
     service = RAGService(settings=settings, retriever=retriever)
     runner = AblationRunner(settings=settings, rag_service=service)

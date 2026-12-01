@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from enterprise_rag.config import Settings
 from enterprise_rag.evaluation.dataset_builder import EvalDatasetBuilder, EvalSample
 from enterprise_rag.evaluation.evaluator import AblationRunner, RagasEvaluator
+from enterprise_rag.ingestion.parent_store import ParentStore
 from enterprise_rag.schemas import AnswerResponse, ParentChunk
 
 
@@ -35,10 +36,7 @@ def test_eval_dataset_builder_synthesizes_and_caches(tmp_path):
         )
         for i in range(1, 5)
     ]
-    (settings.storage_dir / "parents.json").write_text(
-        json.dumps([p.model_dump() for p in parents], ensure_ascii=False),
-        encoding="utf-8",
-    )
+    ParentStore(settings=settings).upsert_parents(parents)
 
     class _FakeCompletions:
         def create(self, **kwargs):

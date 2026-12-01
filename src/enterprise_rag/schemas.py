@@ -40,7 +40,7 @@ class ParentChunk(BaseModel):
 
 
 class ChildChunk(BaseModel):
-    """Fine-grained child chunk indexed in Qdrant and BM25 for precise matching."""
+    """Fine-grained child chunk indexed in OpenSearch for precise matching."""
 
     chunk_id: str
     parent_id: str
